@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+title: "Prediction of Incident Atrial Fibrillation from Retinal Fundus Images Using a Multimodal Foundation Model"
+message: "If you use this code, please cite the associated paper."
+type: software
+authors:
+  - name: "RetiAF Study Investigators"
+license: CC-BY-NC-4.0
+
