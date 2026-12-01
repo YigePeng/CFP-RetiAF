@@ -29,7 +29,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--eval-only", action="store_true")
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--batch-size", type=int, default=16)
-    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--lr", type=float, default=6.25e-5, help="Learning rate after warm-up.")
+    parser.add_argument("--warmup-epochs", type=int, default=10, help="Epochs of linear learning rate warm-up.")
     parser.add_argument("--weight-decay", type=float, default=0.01)
     parser.add_argument("--input-size", type=int, default=224)
     parser.add_argument("--drop-path", type=float, default=0.1)
@@ -37,7 +38,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--threshold", type=float, default=0.5)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.warmup_epochs < 0:
+        parser.error("--warmup-epochs must be nonnegative")
+    return args
 
 
 def choose_device(requested: str) -> torch.device:
@@ -90,7 +94,7 @@ def forward_model(model, model_name: str, images, features):
     return model(images)
 
 
-def run_epoch(model, loader, optimizer, scaler, criterion, device, args, train: bool):
+def run_epoch(model, loader, optimizer, scaler, criterion, device, args, train: bool, epoch: int = 0):
     model.train(train)
     losses: List[float] = []
     all_labels: List[int] = []
@@ -98,7 +102,8 @@ def run_epoch(model, loader, optimizer, scaler, criterion, device, args, train: 
     all_patients: List[str] = []
     all_paths: List[str] = []
 
-    for images, labels, features, paths in loader:
+    warmup_steps = args.warmup_epochs * len(loader)
+    for step, (images, labels, features, paths) in enumerate(loader, start=epoch * len(loader)):
         images = images.to(device, non_blocking=True)
         labels = labels.to(device, non_blocking=True)
         features = features.to(device, non_blocking=True)
@@ -108,6 +113,9 @@ def run_epoch(model, loader, optimizer, scaler, criterion, device, args, train: 
                 logits = forward_model(model, args.model, images, features)
                 loss = criterion(logits, labels)
             if train:
+                if warmup_steps and step <= warmup_steps:
+                    for group in optimizer.param_groups:
+                        group["lr"] = args.lr * min(step / max(warmup_steps - 1, 1), 1.0)
                 optimizer.zero_grad(set_to_none=True)
                 scaler.scale(loss).backward()
                 scaler.step(optimizer)
@@ -162,7 +170,7 @@ def main() -> None:
     criterion = torch.nn.CrossEntropyLoss()
     scaler = torch.cuda.amp.GradScaler(enabled=device.type == "cuda")
     history = []
-    best_val_auroc = -np.inf
+    best_val_loss = np.inf
     best_path = args.output_dir / "checkpoint-best.pth"
 
     if args.eval_only:
@@ -172,15 +180,16 @@ def main() -> None:
         return
 
     for epoch in range(args.epochs):
-        train_metrics, _ = run_epoch(model, train_loader, optimizer, scaler, criterion, device, args, train=True)
+        train_metrics, _ = run_epoch(model, train_loader, optimizer, scaler, criterion, device, args, train=True, epoch=epoch)
         val_metrics, val_predictions = run_epoch(model, val_loader, optimizer, scaler, criterion, device, args, train=False)
         row = {"epoch": epoch, **{f"train_{k}": v for k, v in train_metrics.items()}, **{f"val_{k}": v for k, v in val_metrics.items()}}
         history.append(row)
         pd.DataFrame(history).to_csv(args.output_dir / "training_log.csv", index=False)
         save_predictions(val_predictions, args.model, args.output_dir / "val_predictions_latest.csv")
 
-        if val_metrics["auroc"] > best_val_auroc:
-            best_val_auroc = val_metrics["auroc"]
+        # if val_metrics["auroc"] > best_val_auroc:
+        if val_metrics["loss"] < best_val_loss:
+            best_val_loss = val_metrics["loss"]
             torch.save({"model": model.state_dict(), "args": vars(args), "epoch": epoch, "val_metrics": val_metrics}, best_path)
 
     load_trained_checkpoint(model, best_path, device)
@@ -191,4 +200,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
