@@ -5,7 +5,7 @@ This repository contains the minimum publication code for training, inference, e
 - `RetiAF`: retinal fundus photograph model
 - `Hybrid_RetiAF`: retinal fundus photograph plus CHADSVAS clinical score model
 
-The code is adapted from the RETFound fine-tuning workflow used in the study. Data, protected health information, experiment logs, and trained checkpoints are not included.
+The code is adapted from the RETFound fine-tuning workflow used in the study. See [Releases](https://github.com/YigePeng/CFP-RetiAF/releases) for the trained checkpoints.
 
 ## Repository Structure
 
@@ -29,10 +29,10 @@ The code is adapted from the RETFound fine-tuning workflow used in the study. Da
 
 ## Installation
 
-The original experiments used PyTorch 1.8.1, CUDA 11.1, and `timm==0.3.2`. A newer compatible PyTorch build can also work, but `timm==0.3.2` should be retained unless model-loading behavior is revalidated.
+The repository dependency file used by the original code specifies PyTorch `1.8.1+cu111`, torchvision `0.9.1+cu111`, and `timm==0.3.2`. The exact Python version used for every training run was not stored in this release package; use a Python version supported by your selected PyTorch build, or reproduce the original stack with a Python 3.8/3.9 environment.
 
 ```bash
-conda create -n retiaf python=3.9 -y
+conda create -n retiaf python=3.8 -y
 conda activate retiaf
 pip install -r requirements.txt
 ```
@@ -70,9 +70,11 @@ image002.png,3
 
 Accepted identifier columns include `image_name`, `Patient`, `patient_id`, `filename`, `file_name`, and `eid`.
 
-If a CHADSVAS column is absent, the code can calculate the score from available raw variables: age, sex/female indicator, heart failure, hypertension, prior stroke/TIA/thromboembolism, diabetes, and peripheral arterial disease. Missing binary values are treated as `0`; missing age is mean-imputed within the supplied CSV.
+If a CHADSVAS column is absent, the code can calculate the score from age, sex/female indicator, heart failure, hypertension, prior stroke/TIA/thromboembolism, diabetes, and peripheral arterial disease. The model receives the resulting score as one clinical input. Missing binary values are treated as `0`, and missing age is mean-imputed within the supplied CSV.
 
 ## Training
+
+New training runs use a 10-epoch linear warm-up from zero to `6.25e-5` and select the checkpoint with the lowest validation loss. Use `--eval-only --resume` to evaluate a saved checkpoint.
 
 Fine-tune the image-only model from RETFound CFP weights:
 
@@ -84,7 +86,8 @@ python train.py \
   --pretrained checkpoints/RETFound_cfp_weights.pth \
   --epochs 100 \
   --batch-size 16 \
-  --lr 1e-3 \
+  --lr 6.25e-5 \
+  --warmup-epochs 10 \
   --weight-decay 0.01 \
   --input-size 224 \
   --device cuda
@@ -101,7 +104,8 @@ python train.py \
   --pretrained checkpoints/RETFound_cfp_weights.pth \
   --epochs 100 \
   --batch-size 16 \
-  --lr 1e-3 \
+  --lr 6.25e-5 \
+  --warmup-epochs 10 \
   --weight-decay 0.01 \
   --input-size 224 \
   --device cuda
@@ -173,4 +177,3 @@ The training transform uses ImageNet-style augmentation from `timm`.
 ## Checkpoints
 
 Place pretrained and trained checkpoints under `checkpoints/` or pass absolute paths. Large checkpoint files are ignored by git by default.
-
